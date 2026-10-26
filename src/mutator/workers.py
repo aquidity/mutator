@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -70,6 +71,20 @@ CONFIGS = (
     "Pipfile",
     "poetry.lock",
 )
+
+
+# Rails finds its root from the real path of config/application.rb, bin/rails and
+# test_helper.rb, so a link to them loads the original tree and ignores the mutant.
+RAILS_COPIES = ("config", "bin", "test", "Gemfile", "Gemfile.lock", "config.ru")
+
+
+def _copy_rails(worker: Path, root: Path) -> None:
+    for name in RAILS_COPIES:
+        source = root / name
+        if source.is_dir():
+            shutil.copytree(source, worker / name, symlinks=True)
+        elif source.is_file():
+            shutil.copyfile(source, worker / name)
 
 
 def worker_count(site_count: int, requested: int | None) -> int:
@@ -275,7 +290,13 @@ def create_workers(
     importers = importers_of(root, relative)
     for index in range(count):
         worker = base / f"worker-{index}"
+        if relative.endswith(".rb"):
+            # config/database.yml names the test database after the checkout directory.
+            # The same directory name makes a worker use the project's own test database.
+            worker = worker / root.name
         worker.mkdir(parents=True, exist_ok=True)
+        if relative.endswith(".rb"):
+            _copy_rails(worker, root)
         _copy_configs(worker, root, relative)
         _link_children(worker, root, {first})
         _overlay(worker, root, relative, original)

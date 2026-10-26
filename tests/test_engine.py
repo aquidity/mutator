@@ -300,3 +300,24 @@ def test_restore_backups_puts_an_interrupted_mutant_back(tmp_path):
     assert restored == [source]
     assert source.read_text(encoding="utf-8") == "original\n"
     assert not backup.exists()
+
+
+def test_rails_workers_copy_what_rails_resolves_by_real_path(tmp_path):
+    root = tmp_path / "shop"
+    for name in ("app/models/cart.rb", "app/models/other.rb", "config/application.rb", "bin/rails", "test/test_helper.rb", "Gemfile", "db/schema.rb"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name, encoding="utf-8")
+    base = new_run_dir(tmp_path)
+    try:
+        (worker,) = create_workers(base, root, "app/models/cart.rb", b"mutant", 1)
+        assert worker.name == "shop"
+        for name in ("config/application.rb", "bin/rails", "test/test_helper.rb", "Gemfile"):
+            assert (worker / name).is_file()
+            assert not (worker / name).resolve().samefile(root / name)
+        assert (worker / "app/models/other.rb").is_symlink()
+        assert (worker / "db").is_symlink()
+        assert (worker / "app/models/cart.rb").read_bytes() == b"mutant"
+    finally:
+        delete_tree(base)
+    assert not base.exists()
