@@ -222,6 +222,32 @@ def _python_plan(root: Path, source: Path) -> tuple[Command, Path]:
     return _python_command(directory), directory
 
 
+def _conventional_test(relative: str) -> str:
+    """`app/models/foo.rb` and `lib/x/foo.rb` have `test/models/foo_test.rb` and `test/lib/x/foo_test.rb`."""
+
+    stem = relative.removeprefix("app/").removesuffix(".rb")
+    return f"test/{stem}_test.rb"
+
+
+def _no_test_command(relative: str) -> list[str]:
+    message = f"No test file for {relative}. Name one with --tests {relative}=test/path_test.rb"
+    return [sys.executable, "-c", f"import sys; sys.exit({message!r})"]
+
+
+def _ruby_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Command, Path]:
+    """Run only the source's own tests: a full Rails suite per mutant is too slow."""
+
+    directory = _nearest_marker(source, root, ("Gemfile",))
+    relative = source.resolve().relative_to(directory.resolve()).as_posix()
+    tests = test_map.get(relative)
+    if tests is None:
+        guess = _conventional_test(relative)
+        tests = [guess] if (directory / guess).is_file() else []
+    if not tests:
+        return _no_test_command(relative), directory
+    return ["bin/rails", "test", *tests], directory
+
+
 _PLANS = {
     "clojure": _clojure_plan,
     "java": _java_plan,
@@ -232,7 +258,13 @@ _PLANS = {
 }
 
 
-def test_plan(root: Path, source: Path, language: str, override: str | None) -> tuple[Command, Path]:
+def test_plan(
+    root: Path,
+    source: Path,
+    language: str,
+    override: str | None,
+    test_map: dict[str, list[str]] | None = None,
+) -> tuple[Command, Path]:
     """The test command and the directory it runs in.
 
     A user override stays a shell string. Every generated command is an
@@ -242,6 +274,8 @@ def test_plan(root: Path, source: Path, language: str, override: str | None) -> 
     root = root.resolve()
     if override:
         return override, root
+    if language == "ruby":
+        return _ruby_plan(root, source, test_map or {})
     plan = _PLANS.get(language)
     if plan is None:
         return ["false"], root

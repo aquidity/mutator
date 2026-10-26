@@ -119,3 +119,9 @@ def test_a_failed_coverage_command_does_not_read_the_report(tmp_path, capsys):
     assert "will not be read" in captured.err
     assert "Baseline failed" not in captured.err
     assert path.read_text(encoding="utf-8").startswith("def place")
+
+
+def test_tests_option_maps_a_source_to_its_test_files():
+    options = parse_args(["--tests", "app/models/a.rb=test/a_test.rb,test/b_test.rb", "app/models/a.rb"])
+    assert options.test_map == {"app/models/a.rb": ["test/a_test.rb", "test/b_test.rb"]}
+    assert parse_args(["--tests", "no-equals"]).exit_code == 1

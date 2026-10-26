@@ -88,6 +88,11 @@ Options:
   --test-command <cmd>          Run this command for the baseline and every
                                 mutant. The working directory is the project
                                 root.
+  --tests <source>=<test>[,<test>...]
+                                Ruby: run these test files for this source
+                                instead of the conventional one. Repeatable.
+                                app/models/foo.rb runs test/models/foo_test.rb
+                                and lib/x.rb runs test/lib/x_test.rb.
   --timeout-factor <number>     Mutant timeout, as a multiple of the baseline
                                 duration. Default: 10. The timeout is at least
                                 2 seconds.
@@ -129,6 +134,7 @@ Coverage, when it is produced, uses the same commands as crapper:
   TypeScript   npm run coverage, Vitest, or c8
   Rust         cargo llvm-cov or cargo tarpaulin
   Python       coverage.py LCOV
+  Ruby         COVERAGE=1 bin/rails test, SimpleCov coverage/coverage.json
 
 A site on a line the report does not mark as hit is uncovered and is not run.
 """
@@ -150,6 +156,7 @@ class Options:
     use_existing_coverage: bool = False
     coverage_command: str | None = None
     test_command: str | None = None
+    test_map: dict[str, list[str]] = field(default_factory=dict)
     timeout_factor: float = 10.0
     mutation_warning: int = 50
     max_workers: int | None = None
@@ -171,6 +178,14 @@ def _workers(value: str) -> int:
     if count < 1:
         raise ValueError("--max-workers requires a positive integer")
     return count
+
+
+def _test_mapping(value: str) -> tuple[str, list[str]]:
+    source, _equals, tests = value.partition("=")
+    files = [item.strip() for item in tests.split(",") if item.strip()]
+    if not source or not files:
+        raise ValueError("--tests requires <source>=<test>[,<test>...]")
+    return source, files
 
 
 def _lines(value: str) -> set[int]:
@@ -211,6 +226,11 @@ def parse_args(argv: list[str] | None = None) -> Options:
                 continue
             if arg == "--test-command":
                 options.test_command = _take(args, index, arg)
+                index += 2
+                continue
+            if arg == "--tests":
+                source, files = _test_mapping(_take(args, index, arg))
+                options.test_map[source] = files
                 index += 2
                 continue
             if arg == "--timeout-factor":
@@ -543,6 +563,7 @@ def _mutate_files(options: Options, root: Path, files: list[Path]) -> int:
             mutate_all=options.mutate_all,
             lines=options.lines,
             test_command=options.test_command,
+            test_map=options.test_map,
             timeout_factor=options.timeout_factor,
             mutation_warning=options.mutation_warning,
             baselines=baselines,
