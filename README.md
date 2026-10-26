@@ -1,8 +1,8 @@
 # mutator
 
-Mutation testing for Clojure, Java, Go, TypeScript, Rust, and Python. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
+Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, and Ruby. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
 
-Clojure follows [clj-mutate](https://github.com/unclebob/clj-mutate). Go follows [mutate4go](https://github.com/unclebob/mutate4go). Java follows [mutate4java](https://github.com/unclebob/mutate4java). TypeScript, Rust, and Python use the same decisions as Java, spelled in that language. Function names and namespaces come from [crapper](https://github.com/unclebob/crapper), which is what uml-viewer joins to `.metrics/crap.edn`.
+Clojure follows [clj-mutate](https://github.com/unclebob/clj-mutate). Go follows [mutate4go](https://github.com/unclebob/mutate4go). Java follows [mutate4java](https://github.com/unclebob/mutate4java). TypeScript, Rust, Python, and Ruby use the same decisions as Java, spelled in that language. Function names and namespaces come from [crapper](https://github.com/unclebob/crapper), which is what uml-viewer joins to `.metrics/crap.edn`.
 
 A mutant is killed when the tests fail or time out. It survives when the tests still pass. A site on a line the coverage report does not hit is uncovered and is not run. The score uml-viewer paints is killed / (killed + survived).
 
@@ -83,6 +83,7 @@ uml-viewer loads every `*.edn` file under `.metrics/mutate`. Each file is one na
 | TypeScript | the dotted module path, or `module.Class` | the function or method name |
 | Rust | `crate::module`, or `crate::module::Type` | the function or method name |
 | Python | the dotted module path, or `module.Class` | the function or method name |
+| Ruby | `Module::Class` from lexical nesting, or `Object` at top level | the method name, or `self.name` for a singleton method |
 
 `defn-` is Clojure's private form. Elsewhere a private method, an unexported Go function, a Python name that starts with `_`, a Rust function that is not `pub`, or a TypeScript `private` / `#` name uses `defn-/`.
 
@@ -98,6 +99,7 @@ Tokens inside strings, comments, and quoted Clojure forms are left alone. A repl
 | TypeScript | the Java set, plus `===`/`!==`, `??` to `||`, and `?.` to `.`. A call or index drops `?.` (`a?.()` becomes `a()`). `.js`, `.jsx`, `.mjs`, and `.cjs` use these rules. |
 | Rust | the Java set (`&&`/`||`, `!`, unary `-`). |
 | Python | the Java set, spelled `and`/`or`, `not`, and `True`/`False`. |
+| Ruby | `==`/`!=`, `<`/`<=`, `>`/`>=`, `+`/`-`, `*`/`/`, `&&`/`||`, `and`/`or`, `if`/`unless` (and the modifier forms), `true`/`false`, `nil` to `true`, `0`/`1`. `===` and an `if` with an `elsif` have no valid mutant and are left alone. |
 
 ## Tests and coverage
 
@@ -111,8 +113,22 @@ The baseline command has to pass before any mutant runs. A mutant's timeout is t
 | TypeScript | `npm test` | nearest `package.json` |
 | Rust | `cargo test` | nearest `Cargo.toml` |
 | Python | the project's `.venv` or `venv` Python running `pytest`, or `unittest discover` | nearest project file |
+| Ruby | `bin/rails test <the file's test>` | nearest `Gemfile` |
 
 Coverage is generated with crapper's commands unless `--use-existing-coverage` or `--no-coverage` is set. A file missing from the report is treated as uncovered, and the run says so.
+
+### Ruby and Rails
+
+A full Rails suite per mutant is too slow, so each source file runs only its own test file. `app/models/foo.rb` runs `test/models/foo_test.rb`, `app/controllers/a/b_controller.rb` runs `test/controllers/a/b_controller_test.rb`, and `lib/x.rb` runs `test/lib/x_test.rb`. A source with no such file fails the baseline and names the option below. `--tests` replaces the convention and may be repeated. `--test-command` still replaces everything.
+
+```bash
+./mutator --use-existing-coverage app/models/sitting.rb
+./mutator --tests app/models/sitting.rb=test/models/sitting_test.rb,test/services/sitting_flow_test.rb app/models/sitting.rb
+```
+
+Coverage is SimpleCov's `coverage/coverage.json`. Without `--use-existing-coverage` the run first executes `COVERAGE=1 bin/rails test`, which is the whole suite.
+
+Rails resolves its root from the real path of `config/application.rb`, `bin/rails`, and `test/test_helper.rb`, so a Ruby worker copies `config`, `bin`, `test`, `Gemfile`, `Gemfile.lock`, and `config.ru` and links the rest. The worker directory also takes the project directory's name (`worker-0/<project>`), so a `database.yml` that names the test database after the checkout directory reaches the project's own database and creates none. `PARALLEL_WORKERS=1` stops Rails forking the tests onto extra `_0`, `_1` databases. Ruby defaults to one worker, because the workers share that one database. `--max-workers` raises it at your own risk.
 
 ## Development
 
