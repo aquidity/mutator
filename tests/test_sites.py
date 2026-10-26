@@ -234,3 +234,72 @@ def test_a_site_remembers_where_its_statement_starts(tmp_path):
     assert (4, "+", 2) in anchors
     assert (4, "1", 2) in anchors
     assert (7, "true", 6) in anchors
+
+
+def test_ruby_rules_and_crapper_names(tmp_path):
+    source = """module Shop
+  class Cart
+    def total(a, b)
+      return nil if a == 0 && b
+      unless a > b
+        true
+      else
+        a * b - 1
+      end
+    end
+
+    def self.build
+      false
+    end
+  end
+end
+"""
+    sites = _sites(tmp_path, "app/models/cart.rb", source)
+    pairs = {(site.original, site.mutant) for site in sites}
+    assert {
+        ("==", "!="),
+        (">", ">="),
+        ("&&", "||"),
+        ("if", "unless"),
+        ("unless", "if"),
+        ("true", "false"),
+        ("false", "true"),
+        ("nil", "true"),
+        ("*", "/"),
+        ("-", "+"),
+        ("0", "1"),
+        ("1", "0"),
+    } <= pairs
+    assert {(site.namespace, site.name) for site in sites} == {
+        ("Shop::Cart", "total"),
+        ("Shop::Cart", "self.build"),
+    }
+
+
+def test_ruby_skips_mutants_that_cannot_parse(tmp_path):
+    source = """def pick(a, b)
+  if a
+    1
+  elsif b === a
+    2
+  end
+end
+"""
+    sites = _sites(tmp_path, "lib/pick.rb", source)
+    pairs = {(site.original, site.mutant) for site in sites}
+    assert ("if", "unless") not in pairs
+    assert ("===", "!==") not in pairs
+    assert ("1", "0") in pairs
+
+
+def test_ruby_site_remembers_where_its_statement_starts(tmp_path):
+    source = """def save(a, b)
+  total = a > 0 &&
+    b > 1
+  total
+end
+"""
+    sites = _sites(tmp_path, "lib/save.rb", source)
+    anchors = {(site.line, site.original, site.anchor_line) for site in sites}
+    assert (3, ">", 2) in anchors
+    assert (3, "1", 2) in anchors

@@ -2,7 +2,9 @@
 
 Clojure follows clj-mutate's symbol rules. Go follows mutate4go, including
 one-way `*` to `/`. Java follows mutate4java. TypeScript, Rust, and Python
-use the same decisions as Java, spelled in that language. TypeScript also
+use the same decisions as Java, spelled in that language. Ruby adds `nil` to
+`true` and swaps `if` with `unless` (and the modifier forms), except where
+the result would not parse. TypeScript also
 mutates `??` to `||` and `?.` to `.` (removed on a call or index). JavaScript
 files use the TypeScript rules.
 """
@@ -36,7 +38,13 @@ _BINARY_PARENTS = {
     "binary_operator",
     "comparison_operator",
     "boolean_operator",
+    "binary",
 }
+
+_RUBY_CONDITIONALS = {"if": "unless", "unless": "if"}
+_RUBY_CONDITION_PARENTS = {"if", "unless", "if_modifier", "unless_modifier"}
+# Ruby statements sit directly in one of these bodies.
+_RUBY_BODIES = {"program", "body_statement", "then", "else"}
 
 _UNARY_PARENTS = {"unary_expression", "unary_operator", "not_operator"}
 
@@ -139,6 +147,8 @@ def _binary_mutant(language: str, token: str) -> str | None:
         return None
     if token == "??" and language != "typescript":
         return None
+    if language == "ruby" and token in {"===", "!=="}:
+        return None
     return _BINARY.get(token)
 
 
@@ -180,7 +190,11 @@ def _is_statement(node_type: str) -> bool:
 
 def _statement_line(node) -> int:
     current = node.parent
+    if node.parent is not None and node.parent.type in _RUBY_BODIES:
+        return node.start_point[0] + 1
     while current is not None:
+        if current.parent is not None and current.parent.type in _RUBY_BODIES:
+            return current.start_point[0] + 1
         if _is_statement(current.type):
             return current.start_point[0] + 1
         current = current.parent
@@ -295,6 +309,18 @@ def _visit_optional(node, token: str, language: str, found: list[RawSite]) -> No
         _add(found, node, "?.", optional, "optional")
 
 
+def _visit_conditional(node, token: str, parent, language: str, found: list[RawSite]) -> None:
+    """`if` to `unless`. An `elsif` chain has no `unless` spelling."""
+
+    if language != "ruby" or token not in _RUBY_CONDITIONALS or node.parent is None:
+        return
+    if parent not in _RUBY_CONDITION_PARENTS:
+        return
+    if any(child.type == "elsif" for child in node.parent.children):
+        return
+    _add(found, node, token, _RUBY_CONDITIONALS[token], "conditional")
+
+
 def _visit_not(node, token: str, parent: str, found: list[RawSite]) -> None:
     if token in {"!", "not"} and parent in _UNARY_PARENTS | {"comparison_operator"}:
         _add(found, node, token, "", "unary")
@@ -308,6 +334,11 @@ def _visit_negation(node, token: str, parent: str, found: list[RawSite]) -> None
 def _visit_boolean_token(node, token: str, found: list[RawSite]) -> None:
     if node.type in {"true", "false"} and token in _BOOLEANS:
         _add(found, node, token, _BOOLEANS[token], "boolean")
+
+
+def _visit_nil(node, token: str, language: str, found: list[RawSite]) -> None:
+    if language == "ruby" and node.type == "nil" and token == "nil":
+        _add(found, node, token, "true", "boolean")
 
 
 def _visit_constant(node, token: str, found: list[RawSite]) -> None:
@@ -330,6 +361,8 @@ def _visit_leaf(node, data: bytes, language: str, found: list[RawSite]) -> None:
     parent = _parent_type(node)
     _visit_binary(node, token, parent, language, found)
     _visit_optional(node, token, language, found)
+    _visit_conditional(node, token, parent, language, found)
+    _visit_nil(node, token, language, found)
     _visit_not(node, token, parent, found)
     _visit_negation(node, token, parent, found)
     _visit_boolean_token(node, token, found)
