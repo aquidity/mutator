@@ -1,3 +1,5 @@
+> Fork of [unclebob/mutator](https://github.com/unclebob/mutator) at `a5a0cb8`, adding Ruby/Rails support (grcarey/agents_and_skills#131).
+
 # mutator
 
 Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, and Ruby. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
