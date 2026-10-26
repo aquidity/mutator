@@ -87,6 +87,8 @@ class CommandRunner:
         started = time.monotonic()
         environment = os.environ.copy()
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        # Rails would fork the suite onto extra databases (name_0, name_1...) above 50 tests.
+        environment.setdefault("PARALLEL_WORKERS", "1")
         _prefer_worker_sources(cwd, environment)
         try:
             process = subprocess.Popen(

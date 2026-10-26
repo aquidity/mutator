@@ -447,6 +447,8 @@ def run_mutants(
     base = new_run_dir(root)
     try:
         relative = source.resolve().relative_to(root.resolve()).as_posix()
+        if max_workers is None and relative.endswith(".rb"):
+            max_workers = 1  # one Rails boot and one test database at a time
         directories = create_workers(
             base, root, relative, original, worker_count(len(sites), max_workers)
         )

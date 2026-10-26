@@ -321,3 +321,29 @@ def test_rails_workers_copy_what_rails_resolves_by_real_path(tmp_path):
     finally:
         delete_tree(base)
     assert not base.exists()
+
+
+def test_ruby_defaults_to_one_worker_and_never_forks_test_databases(tmp_path):
+    from mutator.functions import sites_in_file
+    from mutator.runner import CommandRunner
+    from mutator.workers import run_mutants
+
+    root = tmp_path / "shop"
+    source = root / "lib" / "cart.rb"
+    source.parent.mkdir(parents=True)
+    text = "def total(a)\n  a > 0 && a < 1\nend\n"
+    source.write_text(text, encoding="utf-8")
+    sites = sites_in_file(text, source, root, "lib/cart.rb")
+    assert len(sites) > 2
+    seen = set()
+
+    class Recorder:
+        verbose = False
+
+        def run(self, command, cwd, timeout):
+            seen.add(cwd)
+            return CommandResult(code=1, timed_out=False, seconds=0.0, output="")
+
+    run_mutants(root, source, text.encode(), sites, None, Recorder(), ["true"], root, 5, "lib/cart.rb", {})
+    assert len(seen) == 1
+    assert CommandRunner().run(["sh", "-c", "echo $PARALLEL_WORKERS"], root, 5).output.strip() == "1"
