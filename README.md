@@ -1,4 +1,4 @@
-> Fork of [unclebob/mutator](https://github.com/unclebob/mutator) at `a5a0cb8`, adding Ruby/Rails support (grcarey/agents_and_skills#131).
+> Fork of [unclebob/mutator](https://github.com/unclebob/mutator) at `a5a0cb8`, adding Ruby/Rails support (grcarey-aquidity/agents_and_skills#131).
 
 # mutator
 
