@@ -236,18 +236,30 @@ def _no_test_command(relative: str) -> list[str]:
     return [sys.executable, "-c", f"import sys; sys.exit({message!r})"]
 
 
-def _ruby_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Command, Path]:
-    """Run only the source's own tests: a full Rails suite per mutant is too slow."""
-
+def _ruby_tests(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Path, str, list[str]]:
     directory = _nearest_marker(source, root, ("Gemfile",))
     relative = source.resolve().relative_to(directory.resolve()).as_posix()
     tests = test_map.get(relative)
     if tests is None:
         guess = _conventional_test(relative)
         tests = [guess] if (directory / guess).is_file() else []
+    return directory, relative, tests
+
+
+def _ruby_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Command, Path]:
+    """Run only the source's own tests: a full Rails suite per mutant is too slow."""
+
+    directory, relative, tests = _ruby_tests(root, source, test_map)
     if not tests:
         return _no_test_command(relative), directory
     return ["bin/rails", "test", *tests], directory
+
+
+def missing_tests(root: Path, files: list[str], test_map: dict[str, list[str]]) -> list[tuple[str, str]]:
+    """The Rails files with no test file, each with the path `_conventional_test` expects."""
+
+    found = ((_ruby_tests(root, root / name, test_map), name) for name in files)
+    return [(name, _conventional_test(relative)) for (_, relative, tests), name in found if not tests]
 
 
 _PLANS = {

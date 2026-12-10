@@ -12,7 +12,7 @@ from mutator.crapper_link import ensure_crapper
 from mutator.coverage import covered_lines
 from mutator.engine import mutate_file, restore_backups, scan_file
 from mutator.report import format_results, format_site_log
-from mutator.runner import CommandRunner
+from mutator.runner import CommandRunner, missing_tests
 
 
 def _skipped_directory_text() -> str:
@@ -73,6 +73,9 @@ Options:
                                 git status.
   --scan                        List mutation sites. Do not run tests or
                                 write metrics.
+  --check-tests                 Ruby: list each path argument with no test
+                                file, with the expected path, and exit 1 if
+                                any. Runs no tests. Honours --tests.
   --mutate-all                  Run every covered site, including ones the
                                 last snapshot already killed.
   --since-last-run              Run survivors and sites in new or rewritten
@@ -149,6 +152,7 @@ class Options:
     source_roots: list[str] = field(default_factory=list)
     positionals: list[str] = field(default_factory=list)
     scan: bool = False
+    check_tests: bool = False
     mutate_all: bool = False
     since_last_run: bool = False
     lines: set[int] | None = None
@@ -261,6 +265,10 @@ def parse_args(argv: list[str] | None = None) -> Options:
                 continue
             if arg == "--changed":
                 options.changed = True
+                index += 1
+                continue
+            if arg == "--check-tests":
+                options.check_tests = True
                 index += 1
                 continue
             if arg == "--scan":
@@ -495,6 +503,14 @@ def _print_help(options: Options) -> int:
     return options.exit_code
 
 
+def _check_tests(options: Options) -> int:
+    root = options.project_root.resolve()
+    absent = missing_tests(root, options.positionals, options.test_map)
+    for name, expected in absent:
+        print(f"No test file for {name}, expected {expected}")
+    return 1 if absent else 0
+
+
 def _require_crapper() -> str | None:
     try:
         ensure_crapper()
@@ -585,6 +601,8 @@ def run(argv: list[str] | None = None) -> int:
     options = parse_args(argv)
     if options.action == "help":
         return _print_help(options)
+    if options.check_tests:
+        return _check_tests(options)
     missing = _require_crapper()
     if missing:
         print(missing, file=sys.stderr)
