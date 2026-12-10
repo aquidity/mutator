@@ -215,3 +215,10 @@ def test_check_tests_option_exits_1_and_names_the_expected_path(tmp_path, capsys
     code = run(["--check-tests", "--root", str(root), "app/models/cart.rb", "app/models/orphan.rb"])
     assert code == 1
     assert capsys.readouterr().out == "No test file for app/models/orphan.rb, expected test/models/orphan_test.rb\n"
+
+
+def test_check_tests_option_honours_tests_mapping(tmp_path, capsys):
+    root = _rails(tmp_path)
+    args = ["--check-tests", "--root", str(root), "--tests", "app/models/orphan.rb=test/models/extra_test.rb", "app/models/orphan.rb"]
+    assert run(args) == 0
+    assert capsys.readouterr().out == ""
