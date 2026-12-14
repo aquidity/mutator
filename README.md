@@ -126,7 +126,7 @@ Coverage is generated with crapper's commands unless `--use-existing-coverage` o
 
 Flutter only. Each source runs only its own test. `lib/db.dart` runs `test/db_test.dart`, and `lib/src/x.dart` runs `test/src/x_test.dart`, both from the nearest `pubspec.yaml`. A source with no such file fails the baseline and names `--tests`. Pure Dart packages (`dart test`) are not supported.
 
-Coverage is `flutter test --coverage`, read from `coverage/lcov.info`. Dart defaults to one worker. Each worker copies `pubspec.yaml` and `.dart_tool` rather than linking them, because Flutter's package config resolves the real project directory. Only a root `pubspec.yaml` gets this copy.
+Coverage is `flutter test --coverage`, read from `coverage/lcov.info`. Dart defaults to one worker. Each worker copies the source's nearest `pubspec.yaml` and `.dart_tool` rather than linking them, because Flutter's package config resolves the real project directory.
 
 ### Ruby and Rails
 

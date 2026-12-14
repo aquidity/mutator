@@ -88,16 +88,27 @@ def _copy_rails(worker: Path, root: Path) -> None:
             shutil.copyfile(source, worker / name)
 
 
+def _dart_package(root: Path, relative: str) -> Path:
+    """The directory of the nearest pubspec.yaml above the source, relative to root."""
+
+    directory = Path(relative).parent
+    while directory != Path(".") and not (root / directory / "pubspec.yaml").is_file():
+        directory = directory.parent
+    return directory
+
+
 # Flutter resolves the package from the real path of pubspec.yaml and .dart_tool,
 # so a link to either would load the original tree and ignore the mutant.
-def _copy_dart(worker: Path, root: Path) -> None:
-    # ponytail: root pubspec only; a nested package's .dart_tool is not copied, add when a project needs it
+def _copy_dart(worker: Path, root: Path, relative: str) -> None:
+    package = _dart_package(root, relative)
     for name in ("pubspec.yaml", ".dart_tool"):
-        source = root / name
+        source = root / package / name
+        destination = worker / package / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir():
-            shutil.copytree(source, worker / name, symlinks=True)
+            shutil.copytree(source, destination, symlinks=True)
         elif source.is_file():
-            shutil.copyfile(source, worker / name)
+            shutil.copyfile(source, destination)
 
 
 def worker_count(site_count: int, requested: int | None) -> int:
@@ -311,7 +322,7 @@ def create_workers(
         if relative.endswith(".rb"):
             _copy_rails(worker, root)
         if relative.endswith(".dart"):
-            _copy_dart(worker, root)
+            _copy_dart(worker, root, relative)
         _copy_configs(worker, root, relative)
         _link_children(worker, root, {first})
         _overlay(worker, root, relative, original)
