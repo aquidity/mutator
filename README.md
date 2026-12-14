@@ -2,9 +2,9 @@
 
 # mutator
 
-Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, and Ruby. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
+Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, Ruby, and Dart. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
 
-Clojure follows [clj-mutate](https://github.com/unclebob/clj-mutate). Go follows [mutate4go](https://github.com/unclebob/mutate4go). Java follows [mutate4java](https://github.com/unclebob/mutate4java). TypeScript, Rust, Python, and Ruby use the same decisions as Java, spelled in that language. Function names and namespaces come from [crapper](https://github.com/unclebob/crapper), which is what uml-viewer joins to `.metrics/crap.edn`.
+Clojure follows [clj-mutate](https://github.com/unclebob/clj-mutate). Go follows [mutate4go](https://github.com/unclebob/mutate4go). Java follows [mutate4java](https://github.com/unclebob/mutate4java). TypeScript, Rust, Python, Ruby, and Dart use the same decisions as Java, spelled in that language. Function names and namespaces come from [crapper](https://github.com/unclebob/crapper), which is what uml-viewer joins to `.metrics/crap.edn`.
 
 A mutant is killed when the tests fail or time out. It survives when the tests still pass. A site on a line the coverage report does not hit is uncovered and is not run. The score uml-viewer paints is killed / (killed + survived).
 
@@ -86,8 +86,9 @@ uml-viewer loads every `*.edn` file under `.metrics/mutate`. Each file is one na
 | Rust | `crate::module`, or `crate::module::Type` | the function or method name |
 | Python | the dotted module path, or `module.Class` | the function or method name |
 | Ruby | `Module::Class` from lexical nesting, or `Object` at top level | the method name, or `self.name` for a singleton method |
+| Dart | the library path without `.dart` (`lib/db`), or `lib/db.Db` for a class method | the function or method name |
 
-`defn-` is Clojure's private form. Elsewhere a private method, an unexported Go function, a Python name that starts with `_`, a Rust function that is not `pub`, or a TypeScript `private` / `#` name uses `defn-/`.
+`defn-` is Clojure's private form. Elsewhere a private method, an unexported Go function, a Python name that starts with `_`, a Rust function that is not `pub`, a Dart name that starts with `_`, or a TypeScript `private` / `#` name uses `defn-/`.
 
 ## What each language mutates
 
@@ -102,6 +103,7 @@ Tokens inside strings, comments, and quoted Clojure forms are left alone. A repl
 | Rust | the Java set (`&&`/`||`, `!`, unary `-`). |
 | Python | the Java set, spelled `and`/`or`, `not`, and `True`/`False`. |
 | Ruby | `==`/`!=`, `<`/`<=`, `>`/`>=`, `+`/`-`, `*`/`/`, `&&`/`||`, `and`/`or`, `if`/`unless` (and the modifier forms), `true`/`false`, `nil` to `true`, `0`/`1`. `===` and an `if` with an `elsif` have no valid mutant and are left alone. |
+| Dart | the Java set: `==`/`!=`, `<`/`<=`, `>`/`>=`, `+`/`-`, `*`/`/`, `&&`/`||`, delete `!`, `true`/`false`, `0`/`1`. `??` is left alone, because most `??` to `||` mutants do not compile. |
 
 ## Tests and coverage
 
@@ -116,8 +118,15 @@ The baseline command has to pass before any mutant runs. A mutant's timeout is t
 | Rust | `cargo test` | nearest `Cargo.toml` |
 | Python | the project's `.venv` or `venv` Python running `pytest`, or `unittest discover` | nearest project file |
 | Ruby | `bin/rails test <the file's test>` | nearest `Gemfile` |
+| Dart | `flutter test <the file's test>` | nearest `pubspec.yaml` |
 
 Coverage is generated with crapper's commands unless `--use-existing-coverage` or `--no-coverage` is set. A file missing from the report is treated as uncovered, and the run says so.
+
+### Dart and Flutter
+
+Flutter only. Each source runs only its own test. `lib/db.dart` runs `test/db_test.dart`, and `lib/src/x.dart` runs `test/src/x_test.dart`, both from the nearest `pubspec.yaml`. A source with no such file fails the baseline and names `--tests`. Pure Dart packages (`dart test`) are not supported.
+
+Coverage is `flutter test --coverage`, read from `coverage/lcov.info`. Dart defaults to one worker. Each worker copies `pubspec.yaml` and `.dart_tool` rather than linking them, because Flutter's package config resolves the real project directory. Only a root `pubspec.yaml` gets this copy.
 
 ### Ruby and Rails
 
