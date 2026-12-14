@@ -43,6 +43,7 @@ SKIP_LINK = frozenset(
         ".mypy_cache",
         ".clj-kondo",
         ".gradle",
+        ".dart_tool",
     }
 )
 
@@ -80,6 +81,18 @@ RAILS_COPIES = ("config", "bin", "test", "Gemfile", "Gemfile.lock", "config.ru")
 
 def _copy_rails(worker: Path, root: Path) -> None:
     for name in RAILS_COPIES:
+        source = root / name
+        if source.is_dir():
+            shutil.copytree(source, worker / name, symlinks=True)
+        elif source.is_file():
+            shutil.copyfile(source, worker / name)
+
+
+# Flutter resolves the package from the real path of pubspec.yaml and .dart_tool,
+# so a link to either would load the original tree and ignore the mutant.
+def _copy_dart(worker: Path, root: Path) -> None:
+    # ponytail: root pubspec only; a nested package's .dart_tool is not copied, add when a project needs it
+    for name in ("pubspec.yaml", ".dart_tool"):
         source = root / name
         if source.is_dir():
             shutil.copytree(source, worker / name, symlinks=True)
@@ -297,6 +310,8 @@ def create_workers(
         worker.mkdir(parents=True, exist_ok=True)
         if relative.endswith(".rb"):
             _copy_rails(worker, root)
+        if relative.endswith(".dart"):
+            _copy_dart(worker, root)
         _copy_configs(worker, root, relative)
         _link_children(worker, root, {first})
         _overlay(worker, root, relative, original)
@@ -447,8 +462,8 @@ def run_mutants(
     base = new_run_dir(root)
     try:
         relative = source.resolve().relative_to(root.resolve()).as_posix()
-        if max_workers is None and relative.endswith(".rb"):
-            max_workers = 1  # one Rails boot and one test database at a time
+        if max_workers is None and relative.endswith((".rb", ".dart")):
+            max_workers = 1  # one Rails boot or Flutter tool state at a time
         directories = create_workers(
             base, root, relative, original, worker_count(len(sites), max_workers)
         )
