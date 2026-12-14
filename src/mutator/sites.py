@@ -6,7 +6,8 @@ use the same decisions as Java, spelled in that language. Ruby adds `nil` to
 `true` and swaps `if` with `unless` (and the modifier forms), except where
 the result would not parse. TypeScript also
 mutates `??` to `||` and `?.` to `.` (removed on a call or index). JavaScript
-files use the TypeScript rules.
+files use the TypeScript rules. Dart follows Java, with its operators under
+their wrapper nodes, and never mutates `??`.
 """
 
 from __future__ import annotations
@@ -39,6 +40,13 @@ _BINARY_PARENTS = {
     "comparison_operator",
     "boolean_operator",
     "binary",
+    # Dart wraps each operator in its own node.
+    "relational_operator",
+    "equality_expression",
+    "additive_expression",
+    "multiplicative_operator",
+    "logical_and_operator",
+    "logical_or_operator",
 }
 
 _RUBY_CONDITIONALS = {"if": "unless", "unless": "if"}
@@ -46,7 +54,7 @@ _RUBY_CONDITION_PARENTS = {"if", "unless", "if_modifier", "unless_modifier"}
 # Ruby statements sit directly in one of these bodies.
 _RUBY_BODIES = {"program", "body_statement", "then", "else"}
 
-_UNARY_PARENTS = {"unary_expression", "unary_operator", "not_operator"}
+_UNARY_PARENTS = {"unary_expression", "unary_operator", "not_operator", "negation_operator"}
 
 _BOOLEANS = {"true": "false", "false": "true", "True": "False", "False": "True"}
 

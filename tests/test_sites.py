@@ -303,3 +303,70 @@ end
     anchors = {(site.line, site.original, site.anchor_line) for site in sites}
     assert (3, ">", 2) in anchors
     assert (3, "1", 2) in anchors
+
+
+def test_dart_rules_follow_java(tmp_path):
+    source = """class Cart {
+  int total(int a, int b) {
+    if (a < b && a == 0 || !b) {
+      return a + b * 2 - 1;
+    }
+    bool ok = a >= b && a != 0 || true;
+    return ok ? 1 : 0;
+  }
+}
+"""
+    sites = _sites(tmp_path, "lib/cart.dart", source)
+    pairs = {(site.original, site.mutant) for site in sites}
+    assert {
+        ("<", "<="),
+        (">=", ">"),
+        ("==", "!="),
+        ("!=", "=="),
+        ("&&", "||"),
+        ("||", "&&"),
+        ("+", "-"),
+        ("*", "/"),
+        ("-", "+"),
+        ("!", ""),
+        ("true", "false"),
+        ("0", "1"),
+        ("1", "0"),
+    } <= pairs
+
+
+def test_dart_skips_strings_comments_and_null_coalescing(tmp_path):
+    source = """int label(int a) {
+  // a > b
+  var text = '<';
+  var n = a ?? 0;
+  return a;
+}
+"""
+    sites = _sites(tmp_path, "lib/label.dart", source)
+    assert {site.original for site in sites} == {"0"}
+
+
+def test_dart_private_names_start_with_an_underscore(tmp_path):
+    assert is_private("dart", "_hide", "int _hide() => 1;\n", 1, 1) is True
+    assert is_private("dart", "__init", "int __init() => 1;\n", 1, 1) is True
+    assert is_private("dart", "place", "int place() => 1;\n", 1, 1) is False
+
+
+def test_dart_site_remembers_where_its_statement_starts(tmp_path):
+    source = """int save(int a, int b) {
+  var total = a > 0 &&
+      b > 1;
+  return total;
+}
+"""
+    sites = _sites(tmp_path, "lib/save.dart", source)
+    anchors = {(site.line, site.original, site.anchor_line) for site in sites}
+    assert (2, ">", 2) in anchors
+    assert (3, ">", 2) in anchors
+    assert (2, "&&", 2) in anchors
+
+
+def test_dart_namespace_is_the_project_relative_library_path(tmp_path):
+    sites = _sites(tmp_path, "lib/db.dart", "int total(int a) {\n  return a > 0 ? 1 : 0;\n}\n")
+    assert {(site.namespace, site.name) for site in sites} == {("lib/db", "total")}
