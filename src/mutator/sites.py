@@ -7,7 +7,7 @@ use the same decisions as Java, spelled in that language. Ruby adds `nil` to
 the result would not parse. TypeScript also
 mutates `??` to `||` and `?.` to `.` (removed on a call or index). JavaScript
 files use the TypeScript rules. Dart follows Java, with its operators under
-their wrapper nodes, and never mutates `??`.
+their wrapper nodes, and never mutates `??`. String interpolation is not a site.
 """
 
 from __future__ import annotations
@@ -54,7 +54,14 @@ _RUBY_CONDITION_PARENTS = {"if", "unless", "if_modifier", "unless_modifier"}
 # Ruby statements sit directly in one of these bodies.
 _RUBY_BODIES = {"program", "body_statement", "then", "else"}
 
-_UNARY_PARENTS = {"unary_expression", "unary_operator", "not_operator", "negation_operator"}
+_UNARY_PARENTS = {
+    "unary_expression",
+    "unary_operator",
+    "not_operator",
+    # Dart wraps `!` and prefix `-` in their own operator nodes.
+    "negation_operator",
+    "prefix_operator",
+}
 
 _BOOLEANS = {"true": "false", "false": "true", "True": "False", "False": "True"}
 
@@ -220,10 +227,14 @@ _TYPE_NODES = {
 }
 
 
-def _in_type(node) -> bool:
+# Dart's `${...}` is code, but string interpolation is not a site.
+_INTERPOLATION_NODES = {"template_substitution"}
+
+
+def _within(node, kinds: set[str]) -> bool:
     current = node.parent
     while current is not None:
-        if current.type in _TYPE_NODES:
+        if current.type in kinds:
             return True
         current = current.parent
     return False
@@ -378,7 +389,9 @@ def _visit_leaf(node, data: bytes, language: str, found: list[RawSite]) -> None:
 
 
 def _visit_node(node, data: bytes, language: str, found: list[RawSite]) -> None:
-    if language == "typescript" and _in_type(node):
+    if language == "typescript" and _within(node, _TYPE_NODES):
+        return
+    if language == "dart" and _within(node, _INTERPOLATION_NODES):
         return
     if node.child_count == 0:
         _visit_leaf(node, data, language, found)

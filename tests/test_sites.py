@@ -312,6 +312,7 @@ def test_dart_rules_follow_java(tmp_path):
       return a + b * 2 - 1;
     }
     bool ok = a >= b && a != 0 || true;
+    int d = -a - b;
     return ok ? 1 : 0;
   }
 }
@@ -328,6 +329,7 @@ def test_dart_rules_follow_java(tmp_path):
         ("+", "-"),
         ("*", "/"),
         ("-", "+"),
+        ("-", ""),
         ("!", ""),
         ("true", "false"),
         ("0", "1"),
@@ -335,10 +337,11 @@ def test_dart_rules_follow_java(tmp_path):
     } <= pairs
 
 
-def test_dart_skips_strings_comments_and_null_coalescing(tmp_path):
+def test_dart_skips_strings_comments_interpolation_and_null_coalescing(tmp_path):
     source = """int label(int a) {
   // a > b
   var text = '<';
+  var shown = 'x ${a > 1}';
   var n = a ?? 0;
   return a;
 }
