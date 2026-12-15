@@ -1,6 +1,7 @@
 import sys
 
-from mutator.runner import CommandRunner, _clojure_command, _python_command, nearest
+from mutator.cli import run
+from mutator.runner import CommandRunner, _clojure_command, _python_command, missing_tests, nearest
 from mutator.runner import test_plan as plan_command
 
 
@@ -249,3 +250,32 @@ def test_a_dart_file_without_a_test_fails_the_baseline_with_advice(tmp_path):
     result = CommandRunner().run(command, root, 5)
     assert result.code != 0
     assert "--tests lib/orphan.dart=test/path_test.dart" in result.output
+
+
+def test_check_tests_lists_each_rails_file_without_a_test(tmp_path):
+    root = _rails(tmp_path)
+    files = ["app/models/cart.rb", "app/models/orphan.rb", "lib/tasks/util.rb"]
+    assert missing_tests(root, files, {}) == [("app/models/orphan.rb", "test/models/orphan_test.rb")]
+    assert missing_tests(root, files, {"app/models/orphan.rb": ["test/models/extra_test.rb"]}) == []
+
+
+def test_check_tests_option_exits_1_and_names_the_expected_path(tmp_path, capsys):
+    root = _rails(tmp_path)
+    assert run(["--check-tests", "--root", str(root), "app/models/cart.rb"]) == 0
+    assert capsys.readouterr().out == ""
+    code = run(["--check-tests", "--root", str(root), "app/models/cart.rb", "app/models/orphan.rb"])
+    assert code == 1
+    assert capsys.readouterr().out == "No test file for app/models/orphan.rb, expected test/models/orphan_test.rb\n"
+
+
+def test_check_tests_option_honours_tests_mapping(tmp_path, capsys):
+    root = _rails(tmp_path)
+    args = ["--check-tests", "--root", str(root), "--tests", "app/models/orphan.rb=test/models/extra_test.rb", "app/models/orphan.rb"]
+    assert run(args) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_check_tests_lists_each_dart_file_without_a_test(tmp_path):
+    root = _flutter(tmp_path)
+    files = ["lib/db.dart", "lib/orphan.dart", "pkg/lib/tool.dart"]
+    assert missing_tests(root, files, {}) == [("lib/orphan.dart", "test/orphan_test.dart")]

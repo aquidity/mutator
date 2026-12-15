@@ -275,6 +275,21 @@ def _dart_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tupl
     return ["flutter", "test", *tests], directory
 
 
+def missing_tests(root: Path, files: list[str], test_map: dict[str, list[str]]) -> list[tuple[str, str]]:
+    """The Rails and Dart files with no test file, each with the path its convention expects."""
+
+    absent = []
+    for name in files:
+        if name.endswith(".dart"):
+            marker, convention = "pubspec.yaml", _dart_test
+        else:
+            marker, convention = "Gemfile", _conventional_test
+        tests, relative, _ = _own_tests(root, root / name, marker, convention, test_map)
+        if not tests:
+            absent.append((name, convention(relative)))
+    return absent
+
+
 _PLANS = {
     "clojure": _clojure_plan,
     "java": _java_plan,
