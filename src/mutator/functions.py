@@ -62,6 +62,8 @@ def is_private(language: str, name: str, source: str, start: int, end: int) -> b
         return re.match(r"pub\s", header) is None
     if language == "typescript":
         return _typescript_private(name, header)
+    if language == "dart":
+        return name.startswith("_")
     return False
 
 
@@ -107,10 +109,13 @@ def project_functions(source: str, path: Path, root: Path):
     language = crapper.discover.language_of(path)
     if language is None:
         return []
+    resolved = path.resolve()
+    # ponytail: crapper's Dart reader names namespaces from the path it is given, so Dart takes the project-relative path as crapper's own analyze does
+    file_path = resolved.relative_to(root.resolve()).as_posix() if language == "dart" else resolved.as_posix()
     return crapper.languages.functions_in_file(
         language,
         source,
-        path.resolve().as_posix(),
+        file_path,
         root.resolve().as_posix(),
     )
 

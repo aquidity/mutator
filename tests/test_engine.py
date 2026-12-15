@@ -347,3 +347,62 @@ def test_ruby_defaults_to_one_worker_and_never_forks_test_databases(tmp_path):
     run_mutants(root, source, text.encode(), sites, None, Recorder(), ["true"], root, 5, "lib/cart.rb", {})
     assert len(seen) == 1
     assert CommandRunner().run(["sh", "-c", "echo $PARALLEL_WORKERS"], root, 5).output.strip() == "1"
+
+
+def test_dart_defaults_to_one_worker_and_gives_each_worker_its_own_tool_state(tmp_path):
+    from mutator.functions import sites_in_file
+    from mutator.workers import run_mutants
+
+    root = tmp_path / "app"
+    source = root / "lib" / "db.dart"
+    source.parent.mkdir(parents=True)
+    (root / "pubspec.yaml").write_text("name: app\n", encoding="utf-8")
+    (root / ".dart_tool").mkdir()
+    (root / ".dart_tool" / "package_config.json").write_text("{}", encoding="utf-8")
+    text = "int total(int a) {\n  return a > 0 && a < 1 ? 1 : 0;\n}\n"
+    source.write_text(text, encoding="utf-8")
+    sites = sites_in_file(text, source, root, "lib/db.dart")
+    assert len(sites) > 2
+    seen = set()
+    owned = []
+
+    class Recorder:
+        verbose = False
+
+        def run(self, command, cwd, timeout):
+            seen.add(cwd)
+            tool = cwd / ".dart_tool"
+            owned.append(tool.is_dir() and not tool.is_symlink() and not (cwd / "pubspec.yaml").is_symlink())
+            return CommandResult(code=1, timed_out=False, seconds=0.0, output="")
+
+    run_mutants(root, source, text.encode(), sites, None, Recorder(), ["true"], root, 5, "lib/db.dart", {})
+    assert len(seen) == 1
+    assert owned and all(owned)
+
+
+def test_dart_package_in_a_subdirectory_gets_its_own_pubspec_and_tool_state(tmp_path):
+    from mutator.functions import sites_in_file
+    from mutator.workers import run_mutants
+
+    root = tmp_path / "app"
+    source = root / "pkg" / "lib" / "db.dart"
+    source.parent.mkdir(parents=True)
+    (root / "pubspec.yaml").write_text("name: app\n", encoding="utf-8")
+    (root / "pkg" / "pubspec.yaml").write_text("name: pkg\n", encoding="utf-8")
+    (root / "pkg" / ".dart_tool").mkdir()
+    (root / "pkg" / ".dart_tool" / "package_config.json").write_text("{}", encoding="utf-8")
+    text = "int total(int a) {\n  return a > 0 ? 1 : 0;\n}\n"
+    source.write_text(text, encoding="utf-8")
+    sites = sites_in_file(text, source, root, "pkg/lib/db.dart")
+    owned = []
+
+    class Recorder:
+        verbose = False
+
+        def run(self, command, cwd, timeout):
+            tool = cwd / ".dart_tool"
+            owned.append(tool.is_dir() and not tool.is_symlink() and not (cwd / "pubspec.yaml").is_symlink())
+            return CommandResult(code=1, timed_out=False, seconds=0.0, output="")
+
+    run_mutants(root, source, text.encode(), sites, None, Recorder(), ["true"], root / "pkg", 5, "pkg/lib/db.dart", {})
+    assert owned and all(owned)

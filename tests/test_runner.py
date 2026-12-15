@@ -201,6 +201,57 @@ def test_a_rails_file_without_a_test_fails_the_baseline_with_advice(tmp_path):
     assert "--tests app/models/orphan.rb=" in result.output
 
 
+def _flutter(tmp_path):
+    root = tmp_path / "app"
+    for name in (
+        "lib/db.dart",
+        "lib/src/cart.dart",
+        "lib/orphan.dart",
+        "test/db_test.dart",
+        "test/src/cart_test.dart",
+        "test/extra_test.dart",
+        "pkg/lib/tool.dart",
+        "pkg/test/tool_test.dart",
+    ):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+    (root / "pubspec.yaml").write_text("name: app\n", encoding="utf-8")
+    (root / "pkg" / "pubspec.yaml").write_text("name: pkg\n", encoding="utf-8")
+    return root
+
+
+def test_a_dart_file_runs_its_mirror_test_in_the_pubspec_directory(tmp_path):
+    root = _flutter(tmp_path)
+    command, cwd = plan_command(root, root / "lib/db.dart", "dart", None)
+    assert command == ["flutter", "test", "test/db_test.dart"]
+    assert cwd == root.resolve()
+    command, _ = plan_command(root, root / "lib/src/cart.dart", "dart", None)
+    assert command[2:] == ["test/src/cart_test.dart"]
+
+
+def test_a_dart_package_in_a_subdirectory_runs_from_its_own_pubspec(tmp_path):
+    root = _flutter(tmp_path)
+    command, cwd = plan_command(root, root / "pkg/lib/tool.dart", "dart", None)
+    assert command == ["flutter", "test", "test/tool_test.dart"]
+    assert cwd == (root / "pkg").resolve()
+
+
+def test_a_dart_test_map_overrides_the_mirror(tmp_path):
+    root = _flutter(tmp_path)
+    test_map = {"lib/db.dart": ["test/extra_test.dart", "test/db_test.dart"]}
+    command, _ = plan_command(root, root / "lib/db.dart", "dart", None, test_map)
+    assert command == ["flutter", "test", "test/extra_test.dart", "test/db_test.dart"]
+
+
+def test_a_dart_file_without_a_test_fails_the_baseline_with_advice(tmp_path):
+    root = _flutter(tmp_path)
+    command, _ = plan_command(root, root / "lib/orphan.dart", "dart", None)
+    result = CommandRunner().run(command, root, 5)
+    assert result.code != 0
+    assert "--tests lib/orphan.dart=test/path_test.dart" in result.output
+
+
 def test_check_tests_lists_each_rails_file_without_a_test(tmp_path):
     root = _rails(tmp_path)
     files = ["app/models/cart.rb", "app/models/orphan.rb", "lib/tasks/util.rb"]
@@ -222,3 +273,9 @@ def test_check_tests_option_honours_tests_mapping(tmp_path, capsys):
     args = ["--check-tests", "--root", str(root), "--tests", "app/models/orphan.rb=test/models/extra_test.rb", "app/models/orphan.rb"]
     assert run(args) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_check_tests_lists_each_dart_file_without_a_test(tmp_path):
+    root = _flutter(tmp_path)
+    files = ["lib/db.dart", "lib/orphan.dart", "pkg/lib/tool.dart"]
+    assert missing_tests(root, files, {}) == [("lib/orphan.dart", "test/orphan_test.dart")]

@@ -96,3 +96,13 @@ def test_go_profile_does_not_cross_files(tmp_path):
     profile.write_text("mode: set\na/b/widget.go:2.1,2.2 1 1\n", encoding="utf-8")
     assert covered_lines(tmp_path, short, "go") is None
     assert covered_lines(tmp_path, long, "go") == {2}
+
+
+def test_dart_lcov_marks_executed_lines(tmp_path):
+    report = tmp_path / "coverage" / "lcov.info"
+    report.parent.mkdir(parents=True)
+    report.write_text("SF:lib/db.dart\nDA:2,1\nDA:3,0\nend_of_record\n", encoding="utf-8")
+    source = tmp_path / "lib" / "db.dart"
+    source.parent.mkdir(parents=True)
+    source.write_text("int a() {\n  return 1;\n}\n", encoding="utf-8")
+    assert covered_lines(tmp_path, source, "dart") == {2}

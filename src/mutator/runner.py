@@ -231,35 +231,63 @@ def _conventional_test(relative: str) -> str:
     return f"test/{stem}_test.rb"
 
 
-def _no_test_command(relative: str) -> list[str]:
-    message = f"No test file for {relative}. Name one with --tests {relative}=test/path_test.rb"
+def _dart_test(relative: str) -> str:
+    """`lib/x.dart` and `lib/src/x.dart` have `test/x_test.dart` and `test/src/x_test.dart`."""
+
+    stem = relative.removeprefix("lib/").removesuffix(".dart")
+    return f"test/{stem}_test.dart"
+
+
+def _no_test_command(relative: str, extension: str) -> list[str]:
+    message = f"No test file for {relative}. Name one with --tests {relative}=test/path_test{extension}"
     return [sys.executable, "-c", f"import sys; sys.exit({message!r})"]
 
 
-def _ruby_tests(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Path, str, list[str]]:
-    directory = _nearest_marker(source, root, ("Gemfile",))
+def _own_tests(
+    root: Path, source: Path, marker: str, convention, test_map: dict[str, list[str]]
+) -> tuple[list[str], str, Path]:
+    """The test files for one source, from `--tests` or the convention, and its project directory."""
+
+    directory = _nearest_marker(source, root, (marker,))
     relative = source.resolve().relative_to(directory.resolve()).as_posix()
     tests = test_map.get(relative)
     if tests is None:
-        guess = _conventional_test(relative)
+        guess = convention(relative)
         tests = [guess] if (directory / guess).is_file() else []
-    return directory, relative, tests
+    return tests, relative, directory
 
 
 def _ruby_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Command, Path]:
     """Run only the source's own tests: a full Rails suite per mutant is too slow."""
 
-    directory, relative, tests = _ruby_tests(root, source, test_map)
+    tests, relative, directory = _own_tests(root, source, "Gemfile", _conventional_test, test_map)
     if not tests:
-        return _no_test_command(relative), directory
+        return _no_test_command(relative, ".rb"), directory
     return ["bin/rails", "test", *tests], directory
 
 
-def missing_tests(root: Path, files: list[str], test_map: dict[str, list[str]]) -> list[tuple[str, str]]:
-    """The Rails files with no test file, each with the path `_conventional_test` expects."""
+def _dart_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Command, Path]:
+    """Run only the source's own Flutter tests, from its own pubspec.yaml."""
 
-    found = ((_ruby_tests(root, root / name, test_map), name) for name in files)
-    return [(name, _conventional_test(relative)) for (_, relative, tests), name in found if not tests]
+    tests, relative, directory = _own_tests(root, source, "pubspec.yaml", _dart_test, test_map)
+    if not tests:
+        return _no_test_command(relative, ".dart"), directory
+    return ["flutter", "test", *tests], directory
+
+
+def missing_tests(root: Path, files: list[str], test_map: dict[str, list[str]]) -> list[tuple[str, str]]:
+    """The Rails and Dart files with no test file, each with the path its convention expects."""
+
+    absent = []
+    for name in files:
+        if name.endswith(".dart"):
+            marker, convention = "pubspec.yaml", _dart_test
+        else:
+            marker, convention = "Gemfile", _conventional_test
+        tests, relative, _ = _own_tests(root, root / name, marker, convention, test_map)
+        if not tests:
+            absent.append((name, convention(relative)))
+    return absent
 
 
 _PLANS = {
@@ -290,6 +318,8 @@ def test_plan(
         return override, root
     if language == "ruby":
         return _ruby_plan(root, source, test_map or {})
+    if language == "dart":
+        return _dart_plan(root, source, test_map or {})
     plan = _PLANS.get(language)
     if plan is None:
         return ["false"], root

@@ -73,9 +73,9 @@ Options:
                                 git status.
   --scan                        List mutation sites. Do not run tests or
                                 write metrics.
-  --check-tests                 Ruby: list each path argument with no test
-                                file, with the expected path, and exit 1 if
-                                any. Runs no tests. Honours --tests.
+  --check-tests                 Ruby and Dart: list each path argument with
+                                no test file, with the expected path, and
+                                exit 1 if any. Runs no tests. Honours --tests.
   --mutate-all                  Run every covered site, including ones the
                                 last snapshot already killed.
   --since-last-run              Run survivors and sites in new or rewritten
@@ -92,7 +92,7 @@ Options:
                                 mutant. The working directory is the project
                                 root.
   --tests <source>=<test>[,<test>...]
-                                Ruby: run these test files for this source
+                                Ruby and Dart: run these test files for this source
                                 instead of the conventional one. Repeatable.
                                 app/models/foo.rb runs test/models/foo_test.rb
                                 and lib/x.rb runs test/lib/x_test.rb.
@@ -138,6 +138,7 @@ Coverage, when it is produced, uses the same commands as crapper:
   Rust         cargo llvm-cov or cargo tarpaulin
   Python       coverage.py LCOV
   Ruby         COVERAGE=1 bin/rails test, SimpleCov coverage/coverage.json
+  Dart         flutter test --coverage, coverage/lcov.info
 
 A site on a line the report does not mark as hit is uncovered and is not run.
 """
