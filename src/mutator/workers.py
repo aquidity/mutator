@@ -14,10 +14,14 @@ import shutil
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache, partial
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock
+from typing import Callable
 
+from mutator.fork_server import ForkServer, write_source
+from mutator.functions import form_spans
 from mutator.model import Site
 from mutator.runner import Command
 from mutator.sites import apply_site
@@ -361,18 +365,76 @@ def _execute(
         return "survived"
     destination = directory / relative
     mutated = apply_site(original.decode("utf-8"), site.start, site.end, site.mutant)
-    destination.write_text(mutated, encoding="utf-8")
+    ruby = relative.endswith(".rb")
+    write = write_source if ruby else Path.write_bytes
+    write(destination, mutated.encode("utf-8"))
     try:
         result = runner.run(command, mapped_cwd(directory, root, cwd), timeout)
     finally:
-        destination.write_bytes(original)
-    if result.timed_out or result.code != 0:
-        return "killed"
-    return "survived"
+        write(destination, original)
+    if not result.timed_out and result.code == 0:
+        return "survived"
+    if ruby and _LOST_DATABASE.search(result.output):
+        # Not a kill: a kill is carried forward and never run again.
+        print(
+            f"Counted {file_key}:{site.line} {site.description} as survived; the tests lost the database or disk space",
+            file=sys.stderr,
+        )
+        return "survived"
+    return "killed"
+
+
+# A mutant cannot plausibly cause these, so they never count as a kill.
+_LOST_DATABASE = re.compile(
+    r"PG::(ConnectionBad|UnableToSend|AdminShutdown|CrashShutdown|TooManyConnections|DiskFull)|"
+    r"too many clients|remaining connection slots|No space left on device|"
+    r"ActiveRecord::(NoDatabaseError|ConnectionNotEstablished|DatabaseConnectionError|ConnectionFailed)"
+)
+
+
+# A forked child can run short of these where a fresh boot would not, so a normal run decides.
+_SHORT = re.compile(r"Too many open files|Address already in use|EADDRINUSE|ActiveRecord::ConnectionTimeoutError")
+
+
+def _forkable(source: Path, command: Command, cwd: Path) -> bool:
+    """True for the tool's own `bin/rails test` of a Ruby file, where one booted process can be forked."""
+
+    return (
+        source.suffix == ".rb"
+        and hasattr(os, "fork")
+        and isinstance(command, list)
+        and command[:3] == ["bin/rails", "test", "--fail-fast"]
+        and (cwd / "config" / "boot.rb").is_file()
+    )
+
+
+def _fork_server(
+    base: Path,
+    directory: Path,
+    root: Path,
+    source: Path,
+    original: bytes,
+    command: Command,
+    cwd: Path,
+    file_key: str,
+) -> ForkServer:
+    forms = form_spans(original.decode("utf-8"), source, root)
+    return ForkServer(
+        base,
+        mapped_cwd(directory, root, cwd),
+        directory / source.resolve().relative_to(root.resolve()),
+        source.resolve(),
+        original,
+        command[3:],
+        {key: span[:2] for key, span in forms.items()},
+        lambda printed: bool(_LOST_DATABASE.search(printed) or _SHORT.search(printed)),
+        lambda reason: print(f"Booting Rails for each mutant of {file_key}: {reason}.", file=sys.stderr),
+    )
 
 
 def _drain(
     directory: Path,
+    server: ForkServer | None,
     pending: Queue,
     lock: Lock,
     outcomes: dict[str, str],
@@ -382,31 +444,43 @@ def _drain(
     runner,
     command: Command,
     cwd: Path,
-    timeout: float,
+    limit: Callable[[], float],
     file_key: str,
 ) -> None:
+    def booting(site: Site) -> str:
+        return _execute(directory, site, root, relative, original, runner, command, cwd, limit(), file_key)
+
+    forked: list[Site] = []  # the fork server's kills since the last survivor
+    booted = total = 0
     while True:
         try:
             site = pending.get_nowait()
         except Empty:
-            return
+            break
         if runner.verbose:
             with lock:
                 _report(file_key, site)
-        status = _execute(
-            directory,
-            site,
-            root,
-            relative,
-            original,
-            runner,
-            command,
-            cwd,
-            timeout,
-            file_key,
-        )
+        total += 1
+        status = server.judge(site) if server else None
+        if status is None:
+            booted += 1
+            status = booting(site)
+        elif status == "survived":
+            forked.clear()
+        else:
+            forked.append(site)
         with lock:
             outcomes[site.mutation_id] = status
+    if server is None or not server.tests:
+        return
+    # A broken server kills everything. These are not proven until the tests still pass unchanged.
+    if forked and not server.still_passes():
+        print("Checking the fork server's kills again: the unchanged tests failed there.", file=sys.stderr)
+        for site in forked:
+            outcomes[site.mutation_id] = booting(site)
+        booted += len(forked)
+    if booted:
+        print(f"{booted} of {total} mutants of {file_key} booted Rails themselves.", file=sys.stderr)
 
 
 def _report(file_key: str, site: Site) -> None:
@@ -423,34 +497,42 @@ def _run_all(
     runner,
     command: Command,
     cwd: Path,
-    timeout: float,
+    limit: Callable[[], float],
     file_key: str,
+    server: ForkServer | None = None,
 ) -> None:
     pending: Queue = Queue()
     for site in sites:
         pending.put(site)
     lock = Lock()
+    rest = (pending, lock, outcomes, root, relative, original, runner, command, cwd, limit, file_key)
+    if len(directories) == 1:
+        # On this thread, so Ctrl-C and SIGTERM reach the running test and stop it.
+        _drain(directories[0], server, *rest)
+        return
     with ThreadPoolExecutor(max_workers=len(directories)) as pool:
-        futures = [
-            pool.submit(
-                _drain,
-                directory,
-                pending,
-                lock,
-                outcomes,
-                root,
-                relative,
-                original,
-                runner,
-                command,
-                cwd,
-                timeout,
-                file_key,
-            )
-            for directory in directories
-        ]
-        for future in futures:
-            future.result()
+        futures = [pool.submit(_drain, directory, None, *rest) for directory in directories]
+        try:
+            for future in futures:
+                future.result()
+        except BaseException:
+            # Stopped: the mutants already running finish and no more start.
+            with pending.mutex:
+                pending.queue.clear()
+            raise
+
+
+class _BaselineFailed(Exception):
+    pass
+
+
+def _unchanged_limit(baseline) -> float:
+    """The timeout from an ordinary run of the unchanged tests, which has to pass."""
+
+    timeout = baseline(None)
+    if timeout is None:
+        raise _BaselineFailed
+    return timeout
 
 
 def run_mutants(
@@ -465,19 +547,41 @@ def run_mutants(
     timeout: float,
     file_key: str,
     outcomes: dict[str, str],
-) -> None:
-    """Mutate ``sites`` in parallel overlays of ``root``. The source stays put."""
+    baseline=None,
+) -> bool:
+    """Mutate ``sites`` in parallel overlays of ``root``. The source stays put.
+
+    ``baseline(seconds)`` gives the timeout in place of ``timeout``, or None when
+    the unchanged tests fail, which returns False. ``seconds`` is how long a fork
+    server took to run them, or None to have the ordinary run made now.
+    """
 
     if not sites:
-        return
+        return True
+    relative = source.resolve().relative_to(root.resolve()).as_posix()
+    if max_workers is None and relative.endswith((".rb", ".dart")):
+        max_workers = 1  # one Rails boot or Flutter tool state at a time
+    count = worker_count(len(sites), max_workers)
+    forkable = count == 1 and _forkable(source, command, cwd)
+    if baseline and not forkable:
+        timeout = baseline(None)
+        if timeout is None:
+            return False
     base = new_run_dir(root)
+    server = None
     try:
-        relative = source.resolve().relative_to(root.resolve()).as_posix()
-        if max_workers is None and relative.endswith((".rb", ".dart")):
-            max_workers = 1  # one Rails boot or Flutter tool state at a time
-        directories = create_workers(
-            base, root, relative, original, worker_count(len(sites), max_workers)
-        )
+        directories = create_workers(base, root, relative, original, count)
+        if forkable:
+            server = _fork_server(base, directories[0], root, source, original, command, cwd, file_key)
+            if baseline:
+                timeout = baseline(server.seconds if server.start() else None)
+                if timeout is None:
+                    return False
+            server.timeout = timeout
+        limit = lambda: timeout
+        if baseline and server and server.tests:
+            # The survey is not the ordinary command. Before that judges a mutant, run it once unchanged.
+            limit = cache(partial(_unchanged_limit, baseline))
         _run_all(
             directories,
             sites,
@@ -488,8 +592,14 @@ def run_mutants(
             runner,
             command,
             cwd,
-            timeout,
+            limit,
             file_key,
+            server,
         )
+    except _BaselineFailed:
+        return False
     finally:
+        if server:
+            server.close()
         delete_tree(base)
+    return True

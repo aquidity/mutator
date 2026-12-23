@@ -225,12 +225,17 @@ def _apply_selected(
         return None
     command, cwd = test_plan(root, path, language, test_command, test_map)
     cache_key = (_command_key(command), str(cwd))
-    _remember_baseline(baselines, cache_key, runner, command, cwd)
-    ok, seconds, tail = baselines[cache_key]
-    if not ok:
-        return _baseline_failure(file_key, command, tail)
-    timeout = max(2.0, seconds * timeout_factor)
-    run_mutants(
+
+    def baseline(surveyed: float | None) -> float | None:
+        # A fork server that ran the unchanged tests stands for the ordinary run.
+        if surveyed is None:
+            _remember_baseline(baselines, cache_key, runner, command, cwd)
+            ok, surveyed, _ = baselines[cache_key]
+            if not ok:
+                return None
+        return max(2.0, surveyed * timeout_factor)
+
+    passed = run_mutants(
         root,
         path,
         original,
@@ -239,11 +244,12 @@ def _apply_selected(
         runner,
         command,
         cwd,
-        timeout,
+        0.0,
         file_key,
         outcomes,
+        baseline,
     )
-    return None
+    return None if passed else _baseline_failure(file_key, command, baselines[cache_key][2])
 
 
 def _statuses(found: list[Site], covered: dict[str, bool], outcomes: dict[str, str]) -> dict[str, str]:

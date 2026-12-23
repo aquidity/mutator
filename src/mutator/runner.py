@@ -90,6 +90,10 @@ class CommandRunner:
         # Rails would fork the suite onto extra databases (name_0, name_1...) above 50 tests.
         environment.setdefault("PARALLEL_WORKERS", "1")
         _prefer_worker_sources(cwd, environment)
+        home = _worker_home(cwd)
+        if home is not None:
+            # A cache under the linked tmp/ would keep mutated code for later, normal test runs.
+            environment["BOOTSNAP_CACHE_DIR"] = str(home / "bootsnap")
         try:
             process = subprocess.Popen(
                 command,
@@ -113,6 +117,11 @@ class CommandRunner:
             output, _err = process.communicate()
             code = 124
             timed_out = True
+        except BaseException:
+            # Its own session keeps Ctrl-C and SIGTERM from reaching the tests.
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise
         seconds = time.monotonic() - started
         return CommandResult(code=code, timed_out=timed_out, seconds=seconds, output=output or "")
 
@@ -263,7 +272,7 @@ def _ruby_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tupl
     tests, relative, directory = _own_tests(root, source, "Gemfile", _conventional_test, test_map)
     if not tests:
         return _no_test_command(relative, ".rb"), directory
-    return ["bin/rails", "test", *tests], directory
+    return ["bin/rails", "test", "--fail-fast", *tests], directory
 
 
 def _dart_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Command, Path]:

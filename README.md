@@ -117,7 +117,7 @@ The baseline command has to pass before any mutant runs. A mutant's timeout is t
 | TypeScript | `npm test` | nearest `package.json` |
 | Rust | `cargo test` | nearest `Cargo.toml` |
 | Python | the project's `.venv` or `venv` Python running `pytest`, or `unittest discover` | nearest project file |
-| Ruby | `bin/rails test <the file's test>` | nearest `Gemfile` |
+| Ruby | `bin/rails test --fail-fast <the file's test>` | nearest `Gemfile` |
 | Dart | `flutter test <the file's test>` | nearest `pubspec.yaml` |
 
 Coverage is generated with crapper's commands unless `--use-existing-coverage` or `--no-coverage` is set. A file missing from the report is treated as uncovered, and the run says so.
@@ -130,7 +130,7 @@ Coverage is `flutter test --coverage`, read from `coverage/lcov.info`. Dart defa
 
 ### Ruby and Rails
 
-A full Rails suite per mutant is too slow, so each source file runs only its own test file. `app/models/foo.rb` runs `test/models/foo_test.rb`, `app/controllers/a/b_controller.rb` runs `test/controllers/a/b_controller_test.rb`, and `lib/x.rb` runs `test/lib/x_test.rb`. A source with no such file fails the baseline and names the option below. `--tests` replaces the convention and may be repeated. `--test-command` still replaces everything.
+A full Rails suite per mutant is too slow, so each source file runs only its own test file, and stops at its first failure (`--fail-fast`), which is already enough to kill the mutant. `app/models/foo.rb` runs `test/models/foo_test.rb`, `app/controllers/a/b_controller.rb` runs `test/controllers/a/b_controller_test.rb`, and `lib/x.rb` runs `test/lib/x_test.rb`. A source with no such file fails the baseline and names the option below. `--tests` replaces the convention and may be repeated. `--test-command` still replaces everything.
 
 ```bash
 ./mutator --use-existing-coverage app/models/sitting.rb
@@ -140,6 +140,10 @@ A full Rails suite per mutant is too slow, so each source file runs only its own
 Coverage is SimpleCov's `coverage/coverage.json`. Without `--use-existing-coverage` the run first executes `COVERAGE=1 bin/rails test`, which is the whole suite.
 
 Rails resolves its root from the real path of `config/application.rb`, `bin/rails`, and `test/test_helper.rb`, so a Ruby worker copies `config`, `bin`, `test`, `Gemfile`, `Gemfile.lock`, and `config.ru` and links the rest. The worker directory also takes the project directory's name (`worker-0/<project>`), so a `database.yml` that names the test database after the checkout directory reaches the project's own database and creates none. `PARALLEL_WORKERS=1` stops Rails forking the tests onto extra `_0`, `_1` databases. Ruby defaults to one worker, because the workers share that one database. `--max-workers` raises it at your own risk.
+
+With one worker, `bin/rails test --fail-fast` is not booted for every mutant. One Ruby process boots the test environment and the source's test files through `config/boot.rb`, with eager loading off, then forks a child for each mutant. The first child runs the unchanged tests, which stands for the baseline run and records how long each test takes and which lines it runs. Each mutant's child loads the mutated source itself and runs the tests one at a time, stopping at the first failure: tests that run the mutated method go first, then the rest. A survivor has therefore run the whole test file, and counts only when its child loaded the mutated source. A kill counts only if the same tests, in the same order up to the killing one, also pass in a fresh child on the unchanged source.
+
+A normal `bin/rails test` decides instead whenever a child gives no clean answer: it dies or times out, it survives without loading the mutant, or its failure mentions a lost database, a full disk or a shortage. The whole file uses the normal command when the tests or the app load the source while booting, when an unchanged test fails in a fork or when the server does not start. The run says so in one line. It does the same, silently, without `config/boot.rb`, without `fork`, with `--max-workers` above 1 or with `--test-command`. A normal run that lost the database or the disk never counts as a kill. Before the first normal run of a mutant in a file the server surveyed, the unchanged tests are run that way once, and the file fails its baseline if they do not pass.
 
 ## Development
 

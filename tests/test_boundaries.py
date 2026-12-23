@@ -6,6 +6,7 @@ alone when no input can tell the operators apart.
 """
 
 import hashlib
+import os
 import subprocess
 import sys
 import threading
@@ -407,7 +408,9 @@ def _init_repo(path: Path) -> None:
 
 def _commit(path: Path, message: str) -> None:
     subprocess.run(["git", "add", "-A"], cwd=path, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", message], cwd=path, check=True, capture_output=True)
+    # Without the user's global config, so their commit signing never gets a say.
+    environment = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
+    subprocess.run(["git", "commit", "-m", message], cwd=path, env=environment, check=True, capture_output=True)
 
 
 def test_git_status_keeps_real_names_and_fails_closed(tmp_path, capsys):
