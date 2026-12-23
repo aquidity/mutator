@@ -203,6 +203,13 @@ def test_warming_that_loads_the_source_starts_again_cold(tmp_path, capsys):
     assert "Booting" not in capsys.readouterr().err
 
 
+def test_the_server_has_ended_by_the_time_its_file_is_done(tmp_path):
+    pid = tmp_path / "server"
+    tests = f'  def test_adds\n    File.write({str(pid)!r}, Process.ppid) if forked?\n    assert_equal 5, Cart.total(2, 3)\n  end\n'
+    _mutate(_project(tmp_path, tests=tests))
+    assert not _alive(int(pid.read_text()))
+
+
 def test_each_write_of_a_source_moves_its_time_on_by_a_whole_second(tmp_path):
     # Bootsnap keys compiled code on whole seconds: two mutants in one second would share it.
     path = tmp_path / "cart.rb"
