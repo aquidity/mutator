@@ -90,6 +90,10 @@ class CommandRunner:
         # Rails would fork the suite onto extra databases (name_0, name_1...) above 50 tests.
         environment.setdefault("PARALLEL_WORKERS", "1")
         _prefer_worker_sources(cwd, environment)
+        home = _worker_home(cwd)
+        if home is not None:
+            # A cache under the linked tmp/ would keep mutated code for later, normal test runs.
+            environment["BOOTSNAP_CACHE_DIR"] = str(home / "bootsnap")
         try:
             process = subprocess.Popen(
                 command,

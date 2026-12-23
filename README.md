@@ -141,6 +141,10 @@ Coverage is SimpleCov's `coverage/coverage.json`. Without `--use-existing-covera
 
 Rails resolves its root from the real path of `config/application.rb`, `bin/rails`, and `test/test_helper.rb`, so a Ruby worker copies `config`, `bin`, `test`, `Gemfile`, `Gemfile.lock`, and `config.ru` and links the rest. The worker directory also takes the project directory's name (`worker-0/<project>`), so a `database.yml` that names the test database after the checkout directory reaches the project's own database and creates none. `PARALLEL_WORKERS=1` stops Rails forking the tests onto extra `_0`, `_1` databases. Ruby defaults to one worker, because the workers share that one database. `--max-workers` raises it at your own risk.
 
+With one worker, `bin/rails test --fail-fast` is not booted for every mutant. One Ruby process boots the test environment and the source's test files through `config/boot.rb`, with eager loading off, then forks a child for each mutant. The first child runs the unchanged tests, which stands for the baseline run and records how long each test takes and which lines it runs. Each mutant's child loads the mutated source itself and runs the tests one at a time, stopping at the first failure: tests that run the mutated line go first, then those that run its method, then the rest. A survivor has therefore run the whole test file. A kill counts only if the killing test also passes, run first in a fresh child, on the unchanged source.
+
+A normal `bin/rails test` decides instead whenever a child gives no clean answer: it dies or times out, or its failure mentions a lost database, a full disk or a shortage. The whole file uses the normal command when the tests or the app load the source while booting, when an unchanged test fails in a fork or when the server does not start. The run says so in one line. It does the same, silently, without `config/boot.rb`, without `fork`, with `--max-workers` above 1 or with `--test-command`. A normal run that lost the database or the disk never counts as a kill.
+
 ## Development
 
 ```bash
