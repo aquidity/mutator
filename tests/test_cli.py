@@ -1,8 +1,31 @@
+import signal
 import subprocess
 import sys
 
 from mutator.cli import parse_args, run
 from mutator.runner import CommandResult
+
+
+def test_sigterm_lets_the_run_clean_up(tmp_path):
+    script = """
+import pathlib, time, mutator.cli as cli
+
+def run(argv):
+    try:
+        print("up", flush=True)
+        time.sleep(30)
+    finally:
+        pathlib.Path("cleaned").touch()
+
+cli.run = run
+cli.main([])
+"""
+    process = subprocess.Popen([sys.executable, "-c", script], cwd=tmp_path, stdout=subprocess.PIPE, text=True)
+    assert process.stdout.readline() == "up\n"
+    process.send_signal(signal.SIGTERM)
+    process.communicate(timeout=10)
+    assert process.returncode == 128 + signal.SIGTERM
+    assert (tmp_path / "cleaned").exists()
 
 
 def test_lines_option_parses_positive_numbers():

@@ -113,6 +113,11 @@ class CommandRunner:
             output, _err = process.communicate()
             code = 124
             timed_out = True
+        except BaseException:
+            # Its own session keeps Ctrl-C and SIGTERM from reaching the tests.
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise
         seconds = time.monotonic() - started
         return CommandResult(code=code, timed_out=timed_out, seconds=seconds, output=output or "")
 

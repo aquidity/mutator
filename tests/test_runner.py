@@ -1,8 +1,33 @@
+import os
+import signal
 import sys
+import time
+
+import pytest
 
 from mutator.cli import run
 from mutator.runner import CommandRunner, _clojure_command, _python_command, missing_tests, nearest
 from mutator.runner import test_plan as plan_command
+
+
+def test_an_interrupted_run_leaves_no_process_behind(tmp_path):
+    before = signal.signal(signal.SIGALRM, signal.default_int_handler)
+    signal.setitimer(signal.ITIMER_REAL, 1)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            CommandRunner().run(["sh", "-c", "sleep 30 & echo $! > pid; wait"], tmp_path, 20)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+    pid = int((tmp_path / "pid").read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    os.kill(pid, signal.SIGKILL)
+    pytest.fail("the test process outlived the interrupted run")
 
 
 def test_nearest_walks_up_to_the_marker(tmp_path):
