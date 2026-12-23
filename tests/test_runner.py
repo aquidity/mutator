@@ -178,19 +178,19 @@ def _rails(tmp_path):
 def test_a_rails_file_runs_only_its_conventional_test(tmp_path):
     root = _rails(tmp_path)
     command, cwd = plan_command(root, root / "app/models/cart.rb", "ruby", None)
-    assert command == ["bin/rails", "test", "test/models/cart_test.rb"]
+    assert command == ["bin/rails", "test", "--fail-fast", "test/models/cart_test.rb"]
     assert cwd == root.resolve()
     command, _ = plan_command(root, root / "app/controllers/admin/carts_controller.rb", "ruby", None)
-    assert command[2:] == ["test/controllers/admin/carts_controller_test.rb"]
+    assert command[3:] == ["test/controllers/admin/carts_controller_test.rb"]
     command, _ = plan_command(root, root / "lib/tasks/util.rb", "ruby", None)
-    assert command[2:] == ["test/lib/tasks/util_test.rb"]
+    assert command[3:] == ["test/lib/tasks/util_test.rb"]
 
 
 def test_a_test_map_overrides_the_convention(tmp_path):
     root = _rails(tmp_path)
     test_map = {"app/models/cart.rb": ["test/models/extra_test.rb", "test/models/cart_test.rb"]}
     command, _ = plan_command(root, root / "app/models/cart.rb", "ruby", None, test_map)
-    assert command == ["bin/rails", "test", "test/models/extra_test.rb", "test/models/cart_test.rb"]
+    assert command == ["bin/rails", "test", "--fail-fast", "test/models/extra_test.rb", "test/models/cart_test.rb"]
 
 
 def test_a_rails_file_without_a_test_fails_the_baseline_with_advice(tmp_path):

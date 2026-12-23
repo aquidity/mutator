@@ -263,7 +263,7 @@ def _ruby_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tupl
     tests, relative, directory = _own_tests(root, source, "Gemfile", _conventional_test, test_map)
     if not tests:
         return _no_test_command(relative, ".rb"), directory
-    return ["bin/rails", "test", *tests], directory
+    return ["bin/rails", "test", "--fail-fast", *tests], directory
 
 
 def _dart_plan(root: Path, source: Path, test_map: dict[str, list[str]]) -> tuple[Command, Path]:

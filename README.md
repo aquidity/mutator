@@ -117,7 +117,7 @@ The baseline command has to pass before any mutant runs. A mutant's timeout is t
 | TypeScript | `npm test` | nearest `package.json` |
 | Rust | `cargo test` | nearest `Cargo.toml` |
 | Python | the project's `.venv` or `venv` Python running `pytest`, or `unittest discover` | nearest project file |
-| Ruby | `bin/rails test <the file's test>` | nearest `Gemfile` |
+| Ruby | `bin/rails test --fail-fast <the file's test>` | nearest `Gemfile` |
 | Dart | `flutter test <the file's test>` | nearest `pubspec.yaml` |
 
 Coverage is generated with crapper's commands unless `--use-existing-coverage` or `--no-coverage` is set. A file missing from the report is treated as uncovered, and the run says so.
@@ -130,7 +130,7 @@ Coverage is `flutter test --coverage`, read from `coverage/lcov.info`. Dart defa
 
 ### Ruby and Rails
 
-A full Rails suite per mutant is too slow, so each source file runs only its own test file. `app/models/foo.rb` runs `test/models/foo_test.rb`, `app/controllers/a/b_controller.rb` runs `test/controllers/a/b_controller_test.rb`, and `lib/x.rb` runs `test/lib/x_test.rb`. A source with no such file fails the baseline and names the option below. `--tests` replaces the convention and may be repeated. `--test-command` still replaces everything.
+A full Rails suite per mutant is too slow, so each source file runs only its own test file, and stops at its first failure (`--fail-fast`), which is already enough to kill the mutant. `app/models/foo.rb` runs `test/models/foo_test.rb`, `app/controllers/a/b_controller.rb` runs `test/controllers/a/b_controller_test.rb`, and `lib/x.rb` runs `test/lib/x_test.rb`. A source with no such file fails the baseline and names the option below. `--tests` replaces the convention and may be repeated. `--test-command` still replaces everything.
 
 ```bash
 ./mutator --use-existing-coverage app/models/sitting.rb
