@@ -136,6 +136,72 @@ def test_a_test_that_fails_on_its_own_never_kills_in_a_fork(tmp_path):
     assert _mutate(root) == expected
 
 
+def test_a_test_broken_by_an_earlier_one_never_kills_in_a_fork(tmp_path):
+    # Alphabetically test_a runs first. The fork runs the faster test_b first, which breaks test_a.
+    tests = """  i_suck_and_my_tests_are_order_dependent!
+
+  def test_a_is_clean
+    sleep 0.05
+    Cart.total(2, 3)
+    assert_nil $dirty
+  end
+
+  def test_b_dirties
+    $dirty = true
+    assert_equal 5, Cart.total(2, 3)
+  end
+"""
+    root = _project(tmp_path, tests=tests)
+    expected = _booting(root)
+    assert "survived" in expected.values()
+    assert _mutate(root) == expected
+
+
+def test_a_child_that_never_loads_the_mutant_does_not_report_a_survivor(tmp_path):
+    root = _project(tmp_path, tests=TOTALS.replace("Cart.total(2, 3)\n", "Cart.total(2, 3) unless forked?\n"))
+    expected = _booting(root)
+    assert "killed" in expected.values()
+    assert _mutate(root) == expected
+
+
+def test_a_normal_run_that_fails_unchanged_stops_the_fallback_from_killing(tmp_path):
+    # The survey passes, but one mutant needs a normal run, and that run fails whatever the source.
+    helper = HELPER + 'abort "broken without the mutant" unless forked?\n'
+    tests = """  def test_wobbles_in_a_fork
+    raise "Too many open files" if Cart.total(2, 3) != 5
+  end
+"""
+    result = _mutate_file(_project(tmp_path, tests=tests, helper=helper))
+    assert result.baseline_failed
+    assert "broken without the mutant" in result.baseline_message
+
+
+def test_a_stopped_run_with_several_workers_starts_no_more_mutants(tmp_path):
+    started = []
+
+    class Slow(CommandRunner):
+        def run(self, command, cwd, timeout):
+            started.append(cwd)
+            time.sleep(0.5)
+            return CommandResult(code=0, timed_out=False, seconds=0.5, output="")
+
+    def stop(number, _frame):
+        sys.exit(128 + number)
+
+    root = _project(tmp_path)
+    source = root / "lib" / "cart.rb"
+    sites = sites_in_file(SOURCE, source, root, "lib/cart.rb")
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, 0.2)
+    try:
+        with pytest.raises(SystemExit):
+            run_mutants(root, source, SOURCE.encode(), sites, 2, Slow(), ["true"], root, 5, "lib/cart.rb", {})
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+    assert len(started) == 2
+
+
 @pytest.mark.parametrize(
     "mishap",
     [
@@ -233,16 +299,13 @@ def test_tests_that_run_the_method_go_first_past_killers_then_the_fastest():
         "unsurveyed": (9.0, set()),
     }
     server.killers = ["elsewhere", "killer"]
-    # Nothing is reported on line 3, so the statement's first line stands for it.
-    assert server.order(3, 4, (3, 5)) == ["fast", "slow", "killer", "elsewhere", "other", "unsurveyed"]
-    # Line 5 has a test of its own, which goes ahead of the rest of the method.
-    assert server.order(5, 4, (3, 5)) == ["killer", "fast", "slow", "elsewhere", "other", "unsurveyed"]
+    assert server.order((3, 5)) == ["killer", "fast", "slow", "elsewhere", "other", "unsurveyed"]
 
 
 def test_a_killing_test_that_fails_run_first_on_unchanged_code_is_not_a_kill():
     server = ForkServer.__new__(ForkServer)
     server.original = SOURCE.encode()
-    server.spans, server.tests, server.killers, server.unconfirmed, server.alone = {}, {"b": (1.0, set())}, [], [], {}
+    server.spans, server.tests, server.killers, server.unconfirmed, server.proven = {}, {"b": (1.0, set())}, [], [], {}
     server.start = lambda: True
     # "b" fails with the mutant and without it.
     server._run = lambda order, source: {"failed": "b", "output": ""}
@@ -440,14 +503,23 @@ class _Server:
     def still_passes(self):
         return False
 
-    def survived(self):
-        pass
-
     def close(self):
         pass
 
 
 def test_forked_kills_are_judged_again_when_the_unchanged_tests_stop_passing(tmp_path, monkeypatch):
     monkeypatch.setattr("mutator.workers._fork_server", lambda *args: _Server())
+    root = _project(tmp_path, tests="  def test_nothing\n  end\n")
+    assert set(_mutate(root).values()) == {"survived"}
+
+
+def test_a_normal_run_that_survives_does_not_vouch_for_the_fork_server(tmp_path, monkeypatch):
+    class OneKill(_Server):
+        answers = iter(["killed"])
+
+        def judge(self, site):
+            return next(self.answers, None)
+
+    monkeypatch.setattr("mutator.workers._fork_server", lambda *args: OneKill())
     root = _project(tmp_path, tests="  def test_nothing\n  end\n")
     assert set(_mutate(root).values()) == {"survived"}

@@ -14,9 +14,11 @@ import shutil
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache, partial
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock
+from typing import Callable
 
 from mutator.fork_server import ForkServer, write_source
 from mutator.functions import form_spans
@@ -442,11 +444,11 @@ def _drain(
     runner,
     command: Command,
     cwd: Path,
-    timeout: float,
+    limit: Callable[[], float],
     file_key: str,
 ) -> None:
     def booting(site: Site) -> str:
-        return _execute(directory, site, root, relative, original, runner, command, cwd, timeout, file_key)
+        return _execute(directory, site, root, relative, original, runner, command, cwd, limit(), file_key)
 
     forked: list[Site] = []  # the fork server's kills since the last survivor
     booted = total = 0
@@ -463,9 +465,6 @@ def _drain(
         if status is None:
             booted += 1
             status = booting(site)
-            if server and status == "survived":
-                server.survived()
-                forked.clear()
         elif status == "survived":
             forked.clear()
         else:
@@ -498,7 +497,7 @@ def _run_all(
     runner,
     command: Command,
     cwd: Path,
-    timeout: float,
+    limit: Callable[[], float],
     file_key: str,
     server: ForkServer | None = None,
 ) -> None:
@@ -506,15 +505,34 @@ def _run_all(
     for site in sites:
         pending.put(site)
     lock = Lock()
-    rest = (pending, lock, outcomes, root, relative, original, runner, command, cwd, timeout, file_key)
+    rest = (pending, lock, outcomes, root, relative, original, runner, command, cwd, limit, file_key)
     if len(directories) == 1:
         # On this thread, so Ctrl-C and SIGTERM reach the running test and stop it.
         _drain(directories[0], server, *rest)
         return
     with ThreadPoolExecutor(max_workers=len(directories)) as pool:
         futures = [pool.submit(_drain, directory, None, *rest) for directory in directories]
-        for future in futures:
-            future.result()
+        try:
+            for future in futures:
+                future.result()
+        except BaseException:
+            # Stopped: the mutants already running finish and no more start.
+            with pending.mutex:
+                pending.queue.clear()
+            raise
+
+
+class _BaselineFailed(Exception):
+    pass
+
+
+def _unchanged_limit(baseline) -> float:
+    """The timeout from an ordinary run of the unchanged tests, which has to pass."""
+
+    timeout = baseline(None)
+    if timeout is None:
+        raise _BaselineFailed
+    return timeout
 
 
 def run_mutants(
@@ -560,6 +578,10 @@ def run_mutants(
                 if timeout is None:
                     return False
             server.timeout = timeout
+        limit = lambda: timeout
+        if baseline and server and server.tests:
+            # The survey is not the ordinary command. Before that judges a mutant, run it once unchanged.
+            limit = cache(partial(_unchanged_limit, baseline))
         _run_all(
             directories,
             sites,
@@ -570,10 +592,12 @@ def run_mutants(
             runner,
             command,
             cwd,
-            timeout,
+            limit,
             file_key,
             server,
         )
+    except _BaselineFailed:
+        return False
     finally:
         if server:
             server.close()

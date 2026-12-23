@@ -89,7 +89,6 @@ def child(seconds)
       $stdout.reopen(log)
       $stderr.reopen(log)
     end
-    GC.disable
     writer.write(JSON.generate(yield))
     writer.close
   rescue Exception => error
@@ -162,6 +161,9 @@ def run(order)
     failed = failure_of(*known.fetch(id))
     return { failed: id, output: failed } if failed
   end
+  # Survivors need proof: the mutated copy, not the original, was there to run.
+  return { lost: "the mutant was never loaded" } unless $LOADED_FEATURES.include?($sources.first)
+
   { failed: nil, output: "" }
 end
 
@@ -249,7 +251,7 @@ class ForkServer:
         self.process: subprocess.Popen | None = None
         self.tests: dict[str, tuple[float, set[int]]] = {}  # seconds, lines of the source
         self.killers: list[str] = []
-        self.alone: dict[str, bool] = {}  # does it pass, run first, on unchanged code?
+        self.proven: dict[tuple[str, ...], bool] = {}  # does this order pass on unchanged code?
         self.unconfirmed: list[str] = []  # killing tests since the last survivor
         self.misses = 0
         self.dead = False
@@ -327,21 +329,18 @@ class ForkServer:
         self.tests = {test["id"]: (test["seconds"], set(test["lines"])) for test in reply["tests"]}
         return True
 
-    def order(self, line: int, anchor: int, span: tuple[int, int]) -> list[str]:
-        """Every test: those that run the mutated line, then the rest of its method's, then the others.
+    def order(self, span: tuple[int, int]) -> list[str]:
+        """Every test: those that run the mutated method, then the others.
 
         In each group past killers go first, then the fastest.
         """
 
-        # Ruby reports a statement spread over lines on its first one.
-        if not any(line in ran for _, ran in self.tests.values()):
-            line = anchor
         method = set(range(span[0], span[1] + 1))
         killers = self.killers
 
         def rank(test):
             seconds, ran = self.tests[test]
-            return (line not in ran, not ran & method, killers.index(test) if test in killers else len(killers), seconds)
+            return (not ran & method, killers.index(test) if test in killers else len(killers), seconds)
 
         return sorted(self.tests, key=rank)
 
@@ -382,24 +381,23 @@ class ForkServer:
             return None
         mutant = apply_site(self.original.decode("utf-8"), site.start, site.end, site.mutant)
         span = self.spans.get((site.namespace, site.form_id), (site.line, site.line))
-        reply = self._run(self.order(site.line, site.anchor_line, span), mutant.encode("utf-8"))
+        order = self.order(span)
+        reply = self._run(order, mutant.encode("utf-8"))
         if reply is None:
             return None
         failed = reply["failed"]
         if failed is None:
-            self.survived()
+            self.unconfirmed.clear()
             return "survived"
-        # A test that fails first thing on unchanged code proves nothing about a mutant.
-        if failed not in self.alone:
-            self.alone[failed] = self._passes([failed])
-        if not self.alone[failed]:
+        # The same tests in the same order must pass unchanged, or the failure says nothing about the mutant.
+        ran = tuple(order[: order.index(failed) + 1])
+        if ran not in self.proven:
+            self.proven[ran] = self._passes(list(ran))
+        if not self.proven[ran]:
             return None
         self.killers = [failed, *(test for test in self.killers if test != failed)]
         self.unconfirmed.append(failed)
         return "killed"
-
-    def survived(self) -> None:
-        self.unconfirmed.clear()
 
     def still_passes(self) -> bool:
         """The tests that killed since the last survivor still pass on unchanged code."""
